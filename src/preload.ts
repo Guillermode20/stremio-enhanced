@@ -1,5 +1,5 @@
 import { ipcRenderer } from "electron";
-import { readdirSync, existsSync } from "fs";
+import { existsSync, promises as fsPromises } from "fs";
 import Settings from "./core/Settings";
 import properties from "./core/Properties";
 import ModManager from "./core/ModManager";
@@ -26,6 +26,73 @@ import {
 
 // Cache transparency status to avoid repeated IPC calls
 let transparencyStatusCache: boolean | null = null;
+
+// Cache for mod lists to avoid repeated filesystem reads
+interface ModListCache {
+    themes: string[];
+    plugins: string[];
+    lastUpdated: number;
+}
+
+let modListCache: ModListCache | null = null;
+const MOD_CACHE_TTL = 30000; // 30 seconds cache TTL
+
+/**
+ * Get cached mod lists or refresh from filesystem
+ */
+async function getModLists(): Promise<{ themes: string[]; plugins: string[] }> {
+    const now = Date.now();
+    
+    if (modListCache && (now - modListCache.lastUpdated) < MOD_CACHE_TTL) {
+        return { themes: modListCache.themes, plugins: modListCache.plugins };
+    }
+
+    try {
+        const [themeFiles, pluginFiles] = await Promise.all([
+            fsPromises.readdir(properties.themesPath).catch(() => [] as string[]),
+            fsPromises.readdir(properties.pluginsPath).catch(() => [] as string[])
+        ]);
+
+        const themes = themeFiles.filter(fileName => fileName.endsWith(FILE_EXTENSIONS.THEME));
+        const plugins = pluginFiles.filter(fileName => fileName.endsWith(FILE_EXTENSIONS.PLUGIN));
+
+        modListCache = { themes, plugins, lastUpdated: now };
+        return { themes, plugins };
+    } catch (error) {
+        logger.error("Failed to read mod directories: " + (error as Error).message);
+        return { themes: [], plugins: [] };
+    }
+}
+
+/**
+ * Invalidate the mod list cache (call after installing/removing mods)
+ */
+function invalidateModCache(): void {
+    modListCache = null;
+}
+
+/**
+ * Debounce utility function
+ */
+function debounce<T extends (...args: unknown[]) => void>(
+    func: T, 
+    wait: number
+): (...args: Parameters<T>) => void {
+    let timeoutId: NodeJS.Timeout | null = null;
+    
+    return (...args: Parameters<T>) => {
+        if (timeoutId) {
+            clearTimeout(timeoutId);
+        }
+        timeoutId = setTimeout(() => {
+            func(...args);
+            timeoutId = null;
+        }, wait);
+    };
+}
+
+// Make invalidateModCache available to ModManager
+(window as unknown as { invalidateModCache: typeof invalidateModCache }).invalidateModCache = invalidateModCache;
 
 async function getTransparencyStatus(): Promise<boolean> {
     if (transparencyStatusCache === null) {
@@ -76,8 +143,8 @@ window.addEventListener("load", async () => {
         addTitleBar();
     }
 
-    // Handle navigation changes
-    window.addEventListener("hashchange", async () => {
+    // Handle navigation changes with debouncing
+    const handleHashChange = debounce(async () => {
         if (isTransparencyEnabled) {
             addTitleBar();
         }
@@ -87,10 +154,8 @@ window.addEventListener("load", async () => {
         
         ModManager.addApplyThemeFunction();
         
-        const themesList = readdirSync(properties.themesPath)
-            .filter(fileName => fileName.endsWith(FILE_EXTENSIONS.THEME));
-        const pluginsList = readdirSync(properties.pluginsPath)
-            .filter(fileName => fileName.endsWith(FILE_EXTENSIONS.PLUGIN));
+        // Use cached mod lists instead of synchronous filesystem reads
+        const { themes: themesList, plugins: pluginsList } = await getModLists();
         
         logger.info("Adding 'Enhanced' sections...");
         Settings.addSection("enhanced", "Enhanced");
@@ -163,7 +228,9 @@ window.addEventListener("load", async () => {
         ModManager.scrollListener();
         ModManager.openThemesFolder();
         ModManager.openPluginsFolder();
-    });
+    }, 100); // 100ms debounce delay
+
+    window.addEventListener("hashchange", handleHashChange);
 });
 
 function reloadServer(): void {
@@ -212,9 +279,8 @@ function applyUserTheme(): void {
     document.head.appendChild(themeElement);
 }
 
-function loadEnabledPlugins(): void {
-    const pluginsToLoad = readdirSync(properties.pluginsPath)
-        .filter(fileName => fileName.endsWith(FILE_EXTENSIONS.PLUGIN));
+async function loadEnabledPlugins(): Promise<void> {
+    const { plugins: pluginsToLoad } = await getModLists();
     
     const enabledPlugins: string[] = JSON.parse(
         localStorage.getItem(STORAGE_KEYS.ENABLED_PLUGINS) || "[]"
@@ -246,17 +312,30 @@ async function browseMods(): Promise<void> {
         download: string;
     }
 
+    // Use DocumentFragment for efficient batch DOM insertion
+    const fragment = document.createDocumentFragment();
+    const tempContainer = document.createElement("div");
+
     // Add plugins
     (mods.plugins as RegistryMod[]).forEach((plugin) => {
         const installed = ModManager.isPluginInstalled(Helpers.getFileNameFromUrl(plugin.download));
-        modsList.innerHTML += getModItemTemplate(plugin, "Plugin", installed);
+        tempContainer.innerHTML = getModItemTemplate(plugin, "Plugin", installed);
+        while (tempContainer.firstChild) {
+            fragment.appendChild(tempContainer.firstChild);
+        }
     });
 
     // Add themes
     (mods.themes as RegistryMod[]).forEach((theme) => {
         const installed = ModManager.isThemeInstalled(Helpers.getFileNameFromUrl(theme.download));
-        modsList.innerHTML += getModItemTemplate(theme, "Theme", installed);
+        tempContainer.innerHTML = getModItemTemplate(theme, "Theme", installed);
+        while (tempContainer.firstChild) {
+            fragment.appendChild(tempContainer.firstChild);
+        }
     });
+
+    // Single DOM operation to append all items
+    modsList.appendChild(fragment);
 
     // Set up action buttons
     const actionBtns = document.querySelectorAll(".modActionBtn");
@@ -269,6 +348,7 @@ async function browseMods(): Promise<void> {
 
             if (btn.getAttribute("title") === "Install") {
                 ModManager.downloadMod(link, type);
+                invalidateModCache(); // Refresh cache after install
                 btn.classList.remove(CLASSES.INSTALL_BUTTON);
                 btn.classList.add(CLASSES.UNINSTALL_BUTTON);
                 btn.setAttribute("title", "Uninstall");
@@ -277,6 +357,7 @@ async function browseMods(): Promise<void> {
                 }
             } else {
                 ModManager.removeMod(Helpers.getFileNameFromUrl(link), type);
+                invalidateModCache(); // Refresh cache after uninstall
                 btn.classList.remove(CLASSES.UNINSTALL_BUTTON);
                 btn.classList.add(CLASSES.INSTALL_BUTTON);
                 btn.setAttribute("title", "Install");
