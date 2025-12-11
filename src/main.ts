@@ -27,10 +27,9 @@ if(process.platform === "darwin") {
 } else {
     logger.info(`Running on ${process.platform}, using OpenGL for rendering`);
 
-    app.commandLine.appendSwitch('use-angle', 'gl'); 
-    app.commandLine.appendSwitch('enable-gpu-rasterization'); 
-    app.commandLine.appendSwitch('ignore-gpu-blocklist'); 
-    app.commandLine.appendSwitch('disable-software-rasterizer'); 
+app.commandLine.appendSwitch('enable-gpu-rasterization'); 
+app.commandLine.appendSwitch('ignore-gpu-blocklist'); 
+app.commandLine.appendSwitch('disable-software-rasterizer'); 
 }
 
 // General performance optimizations
