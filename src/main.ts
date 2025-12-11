@@ -33,6 +33,12 @@ if(process.platform === "darwin") {
     app.commandLine.appendSwitch('disable-software-rasterizer'); 
 }
 
+// Video hardware acceleration
+app.commandLine.appendSwitch('enable-accelerated-video-decode');
+app.commandLine.appendSwitch('enable-accelerated-video-encode');
+app.commandLine.appendSwitch('enable-native-gpu-memory-buffers');
+
+// General performance optimizations
 app.commandLine.appendSwitch('enable-zero-copy'); 
 app.commandLine.appendSwitch('disable-features', 'BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights');
 
@@ -52,6 +58,9 @@ async function createWindow() {
             // Additional security hardening
             allowRunningInsecureContent: false,
             experimentalFeatures: false,
+            // Performance optimizations
+            backgroundThrottling: false,  // Prevent video buffering issues when window loses focus
+            v8CacheOptions: 'bypassHeatCheck',  // Faster script caching
         },
         width: 1500,
         height: 850,

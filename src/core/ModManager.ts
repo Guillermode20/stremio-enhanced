@@ -96,8 +96,21 @@ class ModManager {
         const buffer = Buffer.from(await response.arrayBuffer());
         writeFileSync(filePath, buffer);
 
+        // Invalidate mod cache after download
+        this.invalidateModCache();
+
         this.logger.info(`Downloaded ${type} saved to: ${filePath}`);
         return filePath;
+    }
+
+    /**
+     * Invalidate the mod list cache in the preload context
+     */
+    private static invalidateModCache(): void {
+        const win = window as unknown as { invalidateModCache?: () => void };
+        if (win.invalidateModCache) {
+            win.invalidateModCache();
+        }
     }
 
     /**
@@ -129,6 +142,9 @@ class ModManager {
                 }
                 break;
         }
+
+        // Invalidate mod cache after removal
+        this.invalidateModCache();
     }
 
     public static isThemeInstalled(fileName: string): boolean {

@@ -26,6 +26,17 @@ class DiscordPresence {
     private static logger = getLogger("DiscordPresence");
     private static rpc: DiscordClient | null = null;
     private static enabled = false;
+    
+    // Store video event listeners for cleanup
+    private static videoListeners: {
+        video: HTMLVideoElement | null;
+        playingHandler: (() => void) | null;
+        pauseHandler: (() => void) | null;
+    } = {
+        video: null,
+        playingHandler: null,
+        pauseHandler: null,
+    };
 
     public static start(): void {
         if (this.enabled) return;
@@ -72,6 +83,9 @@ class DiscordPresence {
         if (!this.enabled) return;
         this.enabled = false;
 
+        // Clean up video listeners
+        this.cleanupVideoListeners();
+
         if (this.rpc) {
             this.logger.info('Clearing DiscordRPC.');
             this.rpc.user?.clearActivity();
@@ -102,8 +116,33 @@ class DiscordPresence {
         this.checkMainMenu();
     };
     
+    /**
+     * Clean up video event listeners to prevent memory leaks
+     */
+    private static cleanupVideoListeners(): void {
+        if (this.videoListeners.video) {
+            if (this.videoListeners.playingHandler) {
+                this.videoListeners.video.removeEventListener('playing', this.videoListeners.playingHandler);
+            }
+            if (this.videoListeners.pauseHandler) {
+                this.videoListeners.video.removeEventListener('pause', this.videoListeners.pauseHandler);
+            }
+            this.logger.info("Cleaned up video event listeners");
+        }
+        
+        this.videoListeners = {
+            video: null,
+            playingHandler: null,
+            pauseHandler: null,
+        };
+    }
+
     private static async checkWatching(): Promise<void> {
-        if (!location.href.includes('#/player')) return;
+        if (!location.href.includes('#/player')) {
+            // Clean up listeners when leaving player
+            this.cleanupVideoListeners();
+            return;
+        }
         
         this.logger.info("Video player opened.");
         
@@ -111,6 +150,9 @@ class DiscordPresence {
             await Helpers.waitForElm('video');
             const video = document.getElementsByTagName('video')[0] as HTMLVideoElement;
             if (!video) return;
+
+            // Clean up any existing listeners before adding new ones
+            this.cleanupVideoListeners();
 
             const playerState = await this.getPlayerState();
             if (!playerState) return;
@@ -188,6 +230,13 @@ class DiscordPresence {
                         type: ActivityType.Watching
                     }); 
                 }
+            };
+            
+            // Store references for cleanup
+            this.videoListeners = {
+                video,
+                playingHandler: handlePlaying,
+                pauseHandler: handlePausing,
             };
             
             video.addEventListener('playing', handlePlaying);
