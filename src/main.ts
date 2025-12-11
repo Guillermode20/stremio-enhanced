@@ -27,10 +27,9 @@ if(process.platform === "darwin") {
 } else {
     logger.info(`Running on ${process.platform}, using OpenGL for rendering`);
 
-    app.commandLine.appendSwitch('use-angle', 'gl'); 
-    app.commandLine.appendSwitch('enable-gpu-rasterization'); 
-    app.commandLine.appendSwitch('ignore-gpu-blocklist'); 
-    app.commandLine.appendSwitch('disable-software-rasterizer'); 
+app.commandLine.appendSwitch('enable-gpu-rasterization'); 
+app.commandLine.appendSwitch('ignore-gpu-blocklist'); 
+app.commandLine.appendSwitch('disable-software-rasterizer'); 
 }
 
 // General performance optimizations
@@ -184,7 +183,7 @@ app.on("ready", async () => {
             const streamingServerDirExists = await StreamingServer.streamingServerDirExists();
             if(streamingServerDirExists) {
                 logger.info("Launching current directory Stremio streaming server.");
-                StreamingServer.start();
+                await StreamingServer.start();
             } else {
                 logger.info("Stremio streaming server not found in the current directory. Launching Stremio Service..");
                 if(await StremioService.isServiceInstalled()) {

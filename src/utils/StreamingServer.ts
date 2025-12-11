@@ -162,9 +162,14 @@ class StreamingServer {
         });
 
         // Handle process errors
-        this.childProcess.on("error", (error) => {
+        this.childProcess.on("error", (error: NodeJS.ErrnoException) => {
             this.logger.error(`Streaming server error: ${error.message}`);
             if (!this.isShuttingDown) {
+                if (error.code === "EADDRINUSE") {
+                    this.logger.warn("Port already in use. Assuming another streaming server is running and abandoning restart attempts.");
+                    this.shutdown();
+                    return;
+                }
                 this.restart();
             }
         });
@@ -177,7 +182,7 @@ class StreamingServer {
         }, 10000);
     }
 
-    public static start(): void {
+    public static async start(): Promise<void> {
         if(!existsSync(this.streamingServerDir)) {
             this.logger.warn(`Streaming server directory not found, creating: ${this.streamingServerDir}. You need the following files: server.js, ffmpeg, and ffprobe`);
             mkdirSync(this.streamingServerDir);
@@ -194,6 +199,13 @@ class StreamingServer {
 
         if(!existsSync(this.ffprobePath)) {
             this.logger.error(`FFprobe not found: ${this.ffprobePath}. Please place ffprobe in the same directory as the app.`);
+        }
+
+        const alreadyRunning = await this.checkHealth();
+
+        if (alreadyRunning) {
+            this.logger.info("A streaming server is already listening on http://127.0.0.1:11470; skipping local spawn.");
+            return;
         }
 
         this.isShuttingDown = false;
